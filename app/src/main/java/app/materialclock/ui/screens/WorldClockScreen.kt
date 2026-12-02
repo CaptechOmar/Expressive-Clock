@@ -6,6 +6,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -125,6 +127,7 @@ fun WorldClockScreen(
     onReorder: (List<WorldCity>) -> Unit,
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
+    wide: Boolean = false,
 ) {
     val use24h = when (settings.hourFormat) {
         HourFormat.SYSTEM -> android.text.format.DateFormat.is24HourFormat(LocalContext.current)
@@ -244,52 +247,88 @@ fun WorldClockScreen(
         }
     }
 
-    LazyColumn(
-        state = listState,
-        modifier = modifier.fillMaxSize(),
-        contentPadding = contentPadding,
-        verticalArrangement = Arrangement.spacedBy(ROW_GAP_DP.dp),
-    ) {
-        item {
-            CityDial(
-                cities = shown,
-                nowUtcMillis = nowUtcMillis,
-                measurer = measurer,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    // Not a full-width circle: at 130 dp per row a 372 dp dial leaves room for
-                    // barely one city, and the list is the dial's fallback for colliding offsets.
-                    .padding(start = 54.dp, end = 54.dp, top = 4.dp, bottom = 18.dp)
-                    .aspectRatio(1f),
+    @Composable
+    fun cityList(listModifier: Modifier, listPadding: PaddingValues) {
+        LazyColumn(
+            state = listState,
+            modifier = listModifier,
+            contentPadding = listPadding,
+            verticalArrangement = Arrangement.spacedBy(ROW_GAP_DP.dp),
+        ) {
+            if (!wide) item {
+                CityDial(
+                    cities = shown,
+                    nowUtcMillis = nowUtcMillis,
+                    measurer = measurer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        // Not a full-width circle: at 130 dp per row a 372 dp dial leaves room for
+                        // barely one city, and the list is the dial's fallback for colliding offsets.
+                        .padding(start = 54.dp, end = 54.dp, top = 4.dp, bottom = 18.dp)
+                        .aspectRatio(1f),
+                )
+            }
+            items(shown, key = { it.zone.id }) { city ->
+                val dragging = city.zone.id == draggedKey
+                CityRow(
+                    city = city,
+                    home = home,
+                    nowUtcMillis = nowUtcMillis,
+                    use24h = use24h,
+                    showSeconds = settings.showSeconds,
+                    onRemove = { onRemove(city) },
+                    dragging = dragging,
+                    onDragStart = { startDrag(city.zone.id) },
+                    onDrag = { dy -> dragBy(dy) },
+                    onDragEnd = { endDrag() },
+                    onNudge = { by -> nudge(city, by) },
+                    // The dragged row is placed by hand, so it must not also be animated into place:
+                    // the two would fight, and the row would lag behind the finger.
+                    modifier = if (dragging) {
+                        Modifier.zIndex(1f).graphicsLayer {
+                            translationY = dragOffset
+                            scaleX = 1.03f
+                            scaleY = 1.03f
+                        }
+                    } else {
+                        Modifier.animateItem()
+                    },
+                )
+            }
+        }
+
+    }
+
+    if (wide) {
+        // Landscape on a big screen: the dial on the left, the cities on the right.
+        Row(modifier.fillMaxSize()) {
+            BoxWithConstraints(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .padding(top = contentPadding.calculateTopPadding(), bottom = contentPadding.calculateBottomPadding())
+                    .padding(horizontal = 24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                val side = minOf(maxWidth, maxHeight)
+                CityDial(
+                    cities = shown,
+                    nowUtcMillis = nowUtcMillis,
+                    measurer = measurer,
+                    modifier = Modifier.size(side),
+                )
+            }
+            cityList(
+                Modifier.weight(1f).fillMaxHeight(),
+                PaddingValues(
+                    top = contentPadding.calculateTopPadding(),
+                    bottom = contentPadding.calculateBottomPadding(),
+                    end = 20.dp,
+                ),
             )
         }
-        items(shown, key = { it.zone.id }) { city ->
-            val dragging = city.zone.id == draggedKey
-            CityRow(
-                city = city,
-                home = home,
-                nowUtcMillis = nowUtcMillis,
-                use24h = use24h,
-                showSeconds = settings.showSeconds,
-                onRemove = { onRemove(city) },
-                dragging = dragging,
-                onDragStart = { startDrag(city.zone.id) },
-                onDrag = { dy -> dragBy(dy) },
-                onDragEnd = { endDrag() },
-                onNudge = { by -> nudge(city, by) },
-                // The dragged row is placed by hand, so it must not also be animated into place:
-                // the two would fight, and the row would lag behind the finger.
-                modifier = if (dragging) {
-                    Modifier.zIndex(1f).graphicsLayer {
-                        translationY = dragOffset
-                        scaleX = 1.03f
-                        scaleY = 1.03f
-                    }
-                } else {
-                    Modifier.animateItem()
-                },
-            )
-        }
+    } else {
+        cityList(modifier.fillMaxSize(), contentPadding)
     }
 }
 

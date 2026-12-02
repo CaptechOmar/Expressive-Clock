@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
@@ -94,6 +95,7 @@ fun TimersScreen(
     onCancel: () -> Unit,
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
+    wide: Boolean = false,
 ) {
     // One tick for every press on this page. The kind says what happened: a key press, a start
     // (on), a stop or pause (off), a nudge (+10 s) or a cancel.
@@ -134,6 +136,7 @@ fun TimersScreen(
                 tick(HapticFeedbackType.ToggleOn, onStart),
                 onPreset,
                 onEditPreset,
+                wide,
             )
         }
     }
@@ -151,6 +154,7 @@ private fun SetTimer(
     onStart: () -> Unit,
     onPreset: (TimerPreset) -> Unit,
     onEditPreset: (TimerPreset) -> Unit,
+    wide: Boolean = false,
 ) {
     val total = draft.seconds
     val hh = "%02d".format(total / 3600)
@@ -158,23 +162,14 @@ private fun SetTimer(
     val ss = "%02d".format(total % 60)
     val armed = total > 0
 
-    Column(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Spacer(Modifier.height(4.dp))
-        DraftReadout(hh, mm, ss)
-        Spacer(Modifier.height(22.dp))
-        Keypad(onDigit = onDigit, onBackspace = onBackspace)
-        Spacer(Modifier.height(10.dp))
-        // Below the keypad and above Start: you type an exact value or wind to a rough one, and
-        // the winder sits next to the button it feeds.
+    val winder: @Composable () -> Unit = {
         Winder(
             value = (total / 60).toInt().coerceAtMost(WIND_MAX_MINUTES),
             range = 0..WIND_MAX_MINUTES,
             onValueChange = onWind,
         )
-        Spacer(Modifier.height(10.dp))
+    }
+    val startButton: @Composable () -> Unit = {
         WidePill(
             text = "Start",
             icon = Icons.Rounded.PlayArrow,
@@ -191,6 +186,52 @@ private fun SetTimer(
                 MaterialTheme.colorScheme.onSurfaceVariant
             },
         )
+    }
+
+    if (wide) {
+        // Landscape on a big screen: readout, winder, Start and presets on the left, keypad on the right.
+        Row(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 32.dp),
+            horizontalArrangement = Arrangement.spacedBy(40.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                Modifier.weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                DraftReadout(hh, mm, ss)
+                Spacer(Modifier.height(24.dp))
+                winder()
+                Spacer(Modifier.height(16.dp))
+                startButton()
+                if (presets.isNotEmpty()) {
+                    Spacer(Modifier.height(16.dp))
+                    PresetRow(presets, onPreset, onEditPreset)
+                }
+            }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                Box(Modifier.widthIn(max = 480.dp)) {
+                    Keypad(onDigit = onDigit, onBackspace = onBackspace)
+                }
+            }
+        }
+        return
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Spacer(Modifier.height(4.dp))
+        DraftReadout(hh, mm, ss)
+        Spacer(Modifier.height(22.dp))
+        Keypad(onDigit = onDigit, onBackspace = onBackspace)
+        Spacer(Modifier.height(10.dp))
+        // Below the keypad and above Start: you type an exact value or wind to a rough one, and
+        // the winder sits next to the button it feeds.
+        winder()
+        Spacer(Modifier.height(10.dp))
+        startButton()
         // Saved timers live under Start. They are added with the dock's plus button.
         if (presets.isNotEmpty()) {
             Spacer(Modifier.height(14.dp))

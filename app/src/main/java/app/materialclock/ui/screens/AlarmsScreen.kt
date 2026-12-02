@@ -138,18 +138,28 @@ fun AlarmsScreen(
     // The setting reaches all the way into the tile, not only into the editor. An app that starts
     // the week on Monday in the picker and on Sunday in the grid is worse than one with no setting.
     val order = remember(weekStart) { weekStart.order(systemFirstDay()) }
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
-        modifier = modifier.fillMaxSize(),
-        contentPadding = contentPadding,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        items(alarms, key = { it.id }) { alarm ->
-            AlarmTile(alarm, order, onToggle = { onToggle(alarm.id) }, onEdit = { onEdit(alarm) })
+    // Two columns on a phone, as many as fit on a wide screen. A tile is solved from its own
+    // width, so more columns just means more tiles of the same size instead of two huge ones.
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val ld = androidx.compose.ui.platform.LocalLayoutDirection.current
+        val avail = maxWidth - contentPadding.calculateStartPadding(ld) - contentPadding.calculateEndPadding(ld)
+        val columns = ((avail + 12.dp) / (TILE_TARGET_DP.dp + 12.dp)).toInt().coerceAtLeast(2)
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(columns),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = contentPadding,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(alarms, key = { it.id }) { alarm ->
+                AlarmTile(alarm, order, onToggle = { onToggle(alarm.id) }, onEdit = { onEdit(alarm) })
+            }
         }
     }
 }
+
+/** About the width a tile is happiest at; a phone's two columns come out near this. */
+private const val TILE_TARGET_DP = 190f
 
 /**
  * The one cap height every tile in the grid is set at.

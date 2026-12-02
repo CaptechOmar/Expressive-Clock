@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -70,6 +71,7 @@ fun StopwatchScreen(
     onReset: () -> Unit,
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
+    wide: Boolean = false,
 ) {
     val elapsed = stopwatch.elapsed(nowElapsedMillis)
     val (a, b, c) = elapsed.stopwatchParts()
@@ -118,6 +120,44 @@ fun StopwatchScreen(
         animationSpec = spring(dampingRatio = 0.8f, stiffness = 400f),
         label = "idleDrop",
     )
+
+    if (wide) {
+        // Landscape on a big screen: the watch on the left, the laps and the buttons on the right.
+        Row(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(contentPadding)
+                .padding(horizontal = 32.dp),
+            horizontalArrangement = Arrangement.spacedBy(40.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                StopwatchDial(
+                    elapsedMillis = elapsed.toMillis(),
+                    running = stopwatch.running,
+                    text = if (elapsed.toHours() > 0) "$a:$b:$c" else "$a:$b.$c",
+                    label = "Stopwatch, $a minutes $b seconds $c hundredths" +
+                        if (stopwatch.running) ", running" else ", stopped",
+                    onToggle = toggle,
+                )
+            }
+            Column(Modifier.weight(1f)) {
+                Box(Modifier.fillMaxWidth().height(band).clipToBounds()) {
+                    LapStrip(stopwatch)
+                }
+                StopwatchButtons(
+                    running = stopwatch.running,
+                    idle = idle,
+                    compact = !hasLaps,
+                    onToggle = toggle,
+                    onLap = lap,
+                    onReset = reset,
+                    modifier = Modifier.fillMaxWidth().height(380.dp),
+                )
+            }
+        }
+        return
+    }
 
     Column(
         modifier = modifier

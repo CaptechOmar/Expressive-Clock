@@ -182,6 +182,9 @@ fun ClockApp(startTab: String? = null, vm: ClockViewModel = viewModel()) {
                 top = padding.calculateTopPadding(),
                 bottom = underDock,
             )
+            // Landscape on a tablet (or a big phone turned sideways): the tabs use two panes.
+            val cfg = androidx.compose.ui.platform.LocalConfiguration.current
+            val wide = cfg.screenWidthDp >= 600 && cfg.screenWidthDp > cfg.screenHeightDp
             val edgeToEdge = PaddingValues(
                 top = padding.calculateTopPadding(),
                 bottom = underDock,
@@ -235,6 +238,7 @@ fun ClockApp(startTab: String? = null, vm: ClockViewModel = viewModel()) {
                             },
                             onReorder = vm::reorderCities,
                             contentPadding = edgeToEdge,
+                            wide = wide,
                         )
                     }
 
@@ -258,6 +262,7 @@ fun ClockApp(startTab: String? = null, vm: ClockViewModel = viewModel()) {
                             onAddTen = { vm.addTenSeconds() },
                             onCancel = { vm.cancelTimer() },
                             contentPadding = edgeToEdge,
+                            wide = wide,
                         )
                     }
 
@@ -271,6 +276,7 @@ fun ClockApp(startTab: String? = null, vm: ClockViewModel = viewModel()) {
                             onLap = { vm.lap() },
                             onReset = { vm.resetStopwatch() },
                             contentPadding = edgeToEdge,
+                            wide = wide,
                         )
                     }
                 }
