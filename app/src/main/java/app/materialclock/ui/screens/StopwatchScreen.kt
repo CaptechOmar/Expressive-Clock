@@ -141,6 +141,15 @@ fun StopwatchScreen(
                     onToggle = toggle,
                 )
             }
+            // Alone, Start sits level with the middle of the watch instead of at the top of the
+            // button stack, so the two read as a pair.
+            val stackHeight = 380.dp
+            val mainUnit = (stackHeight - BUTTON_GAP * 2) / (MAIN_WEIGHT + 2f)
+            val aloneDrop by animateDpAsState(
+                targetValue = if (idle) (stackHeight - mainUnit * MAIN_WEIGHT) / 2 else 0.dp,
+                animationSpec = spring(dampingRatio = 0.8f, stiffness = 400f),
+                label = "aloneDrop",
+            )
             Column(Modifier.weight(1f)) {
                 Box(Modifier.fillMaxWidth().height(band).clipToBounds()) {
                     LapStrip(stopwatch)
@@ -152,7 +161,7 @@ fun StopwatchScreen(
                     onToggle = toggle,
                     onLap = lap,
                     onReset = reset,
-                    modifier = Modifier.fillMaxWidth().height(380.dp),
+                    modifier = Modifier.fillMaxWidth().height(stackHeight).offset(y = aloneDrop),
                 )
             }
         }
