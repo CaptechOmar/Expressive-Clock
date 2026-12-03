@@ -71,6 +71,20 @@ class ClockStore(private val context: Context) {
         context.prefs.edit { it[KEY_ALARMS] = encodeAlarms(list) }
     }
 
+    /**
+     * Read-modify-write in one DataStore transaction. Two receivers that each read the list,
+     * change one alarm and write it back would otherwise overwrite each other's change: two
+     * alarms firing in the same minute could leave one of them re-enabled.
+     */
+    suspend fun updateAlarms(block: (List<Alarm>) -> List<Alarm>): List<Alarm> {
+        var result: List<Alarm> = emptyList()
+        context.prefs.edit { p ->
+            result = block(p[KEY_ALARMS]?.let(::parseAlarms) ?: SEED_ALARMS)
+            p[KEY_ALARMS] = encodeAlarms(result)
+        }
+        return result
+    }
+
     suspend fun putCities(list: List<WorldCity>) {
         context.prefs.edit { it[KEY_CITIES] = encodeCities(list) }
     }

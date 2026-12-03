@@ -56,15 +56,17 @@ class ClockActionReceiver : BroadcastReceiver() {
     }
 
     private suspend fun snooze(context: Context, store: ClockStore, id: Long) {
+        // A Snooze that arrives when nothing is ringing is a stale button (a ring screen that
+        // outlived its alarm, an old notification). Honouring it would schedule a ring nobody asked for.
+        if (!AlarmService.ringing.value) return
         AlarmService.stop(context)
         val minutes = store.settingsNow().alarms.snoozeMinutes
         val due = System.currentTimeMillis() + minutes * 60_000L
-        val updated = store.alarmsNow().map {
+        val updated = store.updateAlarms { list ->
             // Re-arming matters for a one-shot: firing disabled it, and a snooze has to bring it
             // back or the second ring never happens.
-            if (it.id == id) it.copy(snoozedUntilMillis = due, enabled = true) else it
+            list.map { if (it.id == id) it.copy(snoozedUntilMillis = due, enabled = true) else it }
         }
-        store.putAlarms(updated)
         updated.firstOrNull { it.id == id }?.let { AlarmScheduler.schedule(context, it) }
     }
 

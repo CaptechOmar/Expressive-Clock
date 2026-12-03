@@ -19,6 +19,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.getSystemService
 import app.materialclock.R
 import app.materialclock.data.ClockStore
+import app.materialclock.ui.sheets.SILENT
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -57,8 +58,14 @@ class AlarmService : Service() {
 
     private var player: MediaPlayer? = null
     private var vibrator: Vibrator? = null
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private var silenceJob: Job? = null
+
+    // Everything here runs on the main thread, the same thread onDestroy runs on. That is the
+    // point: a Dismiss that lands while a ring is still being set up can no longer interleave
+    // with it. With the old Default-dispatcher scope, onDestroy could run between "the store was
+    // read" and "the player was started", cancel nothing, and the player then started on a
+    // service that was already gone: audio with no notification and nothing left to stop it.
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var ringJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -67,7 +74,11 @@ class AlarmService : Service() {
         when (intent?.action) {
             ACTION_START -> startRinging(intent.getLongExtra(AlarmReceiver.EXTRA_ID, -1L))
             ACTION_START_TIMER -> startTimerChime()
-            else -> stopSelf()
+            else -> {
+                // Started with startForegroundService, so a promise was made to call startForeground.
+                foreground(timerNotification(this))
+                stopSelf()
+            }
         }
         // Not sticky: a restarted ringer with no intent has no idea which alarm it is, and an
         // alarm that resurrects itself after the user killed the app is a bug report.
@@ -75,21 +86,38 @@ class AlarmService : Service() {
     }
 
     private fun startRinging(id: Long) {
-        scope.launch {
-            val store = ClockStore(this@AlarmService)
+        // A second alarm (or a snooze coming due) while one is already ringing replaces it. The
+        // old audio must be released first: this service has one `player` field, and overwriting
+        // it used to leak the first MediaPlayer, which then kept ringing after Dismiss.
+        quiet()
+        ringing.value = true
+        // The notification goes up synchronously, before anything is read, so the service is
+        // never in the "promised a foreground notification, has not posted one" state that a quick
+        // Dismiss would otherwise turn into a crash, and so the ring screen appears at once.
+        foreground(ringingNotification(this, id, "Alarm", update = false))
+
+        ringJob = scope.launch {
+            val store = ClockStore(applicationContext)
             val alarm = store.alarmsNow().firstOrNull { it.id == id }
             val settings = store.settingsNow()
-            val label = alarm?.label?.ifBlank { null } ?: "Alarm"
+            val label = alarm?.label?.ifBlank { null }
+            if (label != null) {
+                runCatching {
+                    NotificationManagerCompat.from(this@AlarmService)
+                        .notify(Notifications.ID_RINGING, ringingNotification(this@AlarmService, id, label, update = true))
+                }
+            }
 
-            foreground(ringingNotification(this@AlarmService, id, label))
-            play(alarm?.soundUri?.let(Uri::parse) ?: defaultAlarmUri())
+            val sound = alarm?.soundUri
+            // "Silent" is a stored marker, not a URI; parsing it used to fail and fall back to the
+            // default tone, so a silent alarm rang at full volume.
+            if (sound != SILENT) play(sound?.let(Uri::parse) ?: defaultAlarmUri())
             if (alarm?.vibrate != false) vibrate(ALARM_PATTERN)
 
-            silenceJob = launch {
-                // 0 is "Never". Multiplying it out would `delay(0)` and stop the service on the
-                // next dispatch, so the alarm would silence itself the instant it started ringing.
-                val minutes = settings.alarms.silenceAfterMinutes
-                if (minutes <= 0) return@launch
+            // 0 is "Never". Multiplying it out would `delay(0)` and stop the service on the
+            // next dispatch, so the alarm would silence itself the instant it started ringing.
+            val minutes = settings.alarms.silenceAfterMinutes
+            if (minutes > 0) {
                 delay(minutes * 60_000L)
                 stopSelf()
             }
@@ -97,14 +125,16 @@ class AlarmService : Service() {
     }
 
     private fun startTimerChime() {
-        scope.launch {
-            val settings = ClockStore(this@AlarmService).settingsNow()
-            foreground(timerNotification(this@AlarmService))
-            play(settings.timers.soundUri?.let(Uri::parse) ?: defaultAlarmUri())
+        quiet()
+        ringing.value = true
+        foreground(timerNotification(this))
+        ringJob = scope.launch {
+            val settings = ClockStore(applicationContext).settingsNow()
+            val sound = settings.timers.soundUri
+            if (sound != SILENT) play(sound?.let(Uri::parse) ?: defaultAlarmUri())
             if (settings.timers.vibrate) vibrate(TIMER_PATTERN)
-            silenceJob = launch {
-                val minutes = settings.alarms.silenceAfterMinutes
-                if (minutes <= 0) return@launch
+            val minutes = settings.alarms.silenceAfterMinutes
+            if (minutes > 0) {
                 delay(minutes * 60_000L)
                 stopSelf()
             }
@@ -119,27 +149,51 @@ class AlarmService : Service() {
         }
     }
 
-    private fun play(uri: Uri) {
-        runCatching {
-            player = MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                setDataSource(this@AlarmService, uri)
-                isLooping = true
-                prepare()
-                start()
-            }
-        }.onFailure {
+    /** Stops whatever is currently sounding, without touching the notification or the service. */
+    private fun quiet() {
+        ringJob?.cancel()
+        ringJob = null
+        releasePlayer()
+        vibrator?.cancel()
+    }
+
+    private fun releasePlayer() {
+        player?.let {
+            runCatching { it.stop() }
+            runCatching { it.release() }
+        }
+        player = null
+    }
+
+    /**
+     * Asynchronous prepare, started only if this is still the current player when it is ready.
+     * `prepare()` on a content URI or a file on slow storage can take a long time, and while it
+     * blocked, a Dismiss could destroy the service with the audio still about to start.
+     * Releasing a player that is preparing cancels it, so nothing starts after Dismiss.
+     */
+    private fun play(uri: Uri, isFallback: Boolean = false) {
+        releasePlayer()
+        val p = MediaPlayer()
+        player = p
+        try {
+            p.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            )
+            p.setDataSource(this, uri)
+            p.isLooping = true
+            p.setOnPreparedListener { if (player === it) it.start() }
             // A ringtone the user picked can be deleted, or live on an unmounted SD card. Silence
-            // is not an acceptable alarm, so fall back rather than let the exception kill it.
-            runCatching {
-                player = MediaPlayer.create(this, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM))
-                    ?.apply { isLooping = true; start() }
+            // is not an acceptable alarm, so fall back rather than let it fail quietly.
+            p.setOnErrorListener { mp, _, _ ->
+                if (player === mp && !isFallback) play(defaultAlarmUri(), isFallback = true)
+                true
             }
+            p.prepareAsync()
+        } catch (e: Exception) {
+            if (!isFallback) play(defaultAlarmUri(), isFallback = true) else releasePlayer()
         }
     }
 
@@ -159,12 +213,11 @@ class AlarmService : Service() {
     }
 
     override fun onDestroy() {
-        silenceJob?.cancel()
-        runCatching { player?.stop() }
-        player?.release()
-        player = null
-        vibrator?.cancel()
+        ringing.value = false
         scope.cancel()
+        releasePlayer()
+        vibrator?.cancel()
+        vibrator = null
         NotificationManagerCompat.from(this).cancel(Notifications.ID_RINGING)
         super.onDestroy()
     }
@@ -181,12 +234,20 @@ class AlarmService : Service() {
         private val ALARM_PATTERN = longArrayOf(0, 500, 500)
         private val TIMER_PATTERN = longArrayOf(0, 300, 200, 300, 900)
 
+        /** True from the moment a ring starts until the service is gone. The ring screen watches it. */
+        val ringing = kotlinx.coroutines.flow.MutableStateFlow(false)
+
         fun stop(context: Context) {
             context.stopService(Intent(context, AlarmService::class.java))
+            // Belt and braces: if the service was already gone, a stale ringing notification
+            // must not outlive it.
+            NotificationManagerCompat.from(context).cancel(Notifications.ID_RINGING)
         }
 
-        private fun ringingNotification(context: Context, id: Long, label: String) =
+        private fun ringingNotification(context: Context, id: Long, label: String, update: Boolean) =
             Notifications.promote(NotificationCompat.Builder(context, Notifications.CHANNEL_ALARM), "Alarm")
+                // An update (the label arriving) must not re-fire the full-screen intent.
+                .setOnlyAlertOnce(update)
                 .setSmallIcon(R.drawable.ic_stat_alarm)
                 .setContentTitle(label)
                 .setContentText("Alarm")

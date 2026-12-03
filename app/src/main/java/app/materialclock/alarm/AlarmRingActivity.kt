@@ -24,6 +24,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.content.getSystemService
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import app.materialclock.data.ClockStore
 import app.materialclock.ui.rememberWallTicker
 import app.materialclock.ui.screens.WidePill
@@ -66,7 +68,9 @@ class AlarmRingActivity : ComponentActivity() {
                     android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
             )
         }
-        getSystemService<KeyguardManager>()?.requestDismissKeyguard(this, null)
+        // Deliberately no requestDismissKeyguard here. On a secure lock screen it asks the
+        // system to authenticate, which is what put the fingerprint prompt over the alarm. The
+        // buttons work fine over the keyguard, and Dismiss and Snooze go through a broadcast.
 
         val id = intent.getLongExtra(AlarmReceiver.EXTRA_ID, -1L)
         val label = intent.getStringExtra(EXTRA_LABEL).orEmpty()
@@ -76,14 +80,22 @@ class AlarmRingActivity : ComponentActivity() {
             override fun handleOnBackPressed() = Unit
         })
 
+        // The ring can end without a tap here (silence-after, Dismiss on the notification, a
+        // timer cancelled). A ring screen left up would hold a stale Snooze button.
+        lifecycleScope.launch {
+            AlarmService.ringing.collect { if (!it) finish() }
+        }
+
         setContent {
             val settings by store.settings
                 .map { it }
                 .collectAsStateWithLifecycle(initialValue = ClockSettings())
+            val alarms by store.alarms.collectAsStateWithLifecycle(initialValue = emptyList())
+            val shownLabel = alarms.firstOrNull { it.id == id }?.label?.ifBlank { null } ?: label
             ClockTheme(settings.theme) {
                 Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
                     Ringing(
-                        label = label,
+                        label = shownLabel,
                         snoozeMinutes = settings.alarms.snoozeMinutes,
                         onSnooze = {
                             sendBroadcast(action(ClockActionReceiver.ACTION_SNOOZE, id))

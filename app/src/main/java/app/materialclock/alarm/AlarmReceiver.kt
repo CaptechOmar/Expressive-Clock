@@ -50,22 +50,25 @@ class AlarmReceiver : BroadcastReceiver() {
     private suspend fun fire(context: Context, id: Long) {
         val store = ClockStore(context)
         val alarm = store.alarmsNow().firstOrNull { it.id == id } ?: return
+        // A stale PendingIntent for an alarm that has since been switched off must not ring.
+        if (!alarm.enabled) return
 
         // Clearing the snooze first matters: if the ring is what a snooze produced, leaving the
         // stamp in place would make `nextFire` keep returning a moment in the past forever.
-        val cleared = store.alarmsNow().map { a ->
-            when {
-                a.id != id -> a
-                // A one-shot has now happened. Disarm it rather than leave a dead row armed. That
-                // holds *including* when this ring came from a snooze, the case an earlier version
-                // missed: the snooze is that alarm's last occurrence, not an extra one, so
-                // a one-shot snoozed at 06:45 and then dismissed at 06:55 must end up off. Pressing
-                // Snooze again re-arms it, which is what ClockActionReceiver does deliberately.
-                a.isOneShot -> a.copy(enabled = false, snoozedUntilMillis = null)
-                else -> a.copy(snoozedUntilMillis = null)
+        // One transaction, so two alarms firing together cannot overwrite each other.
+        val cleared = store.updateAlarms { list ->
+            list.map { a ->
+                when {
+                    a.id != id -> a
+                    // A one-shot has now happened. Disarm it rather than leave a dead row armed.
+                    // That holds *including* when this ring came from a snooze: the snooze is that
+                    // alarm's last occurrence, not an extra one. Pressing Snooze again re-arms it,
+                    // which is what ClockActionReceiver does deliberately.
+                    a.isOneShot -> a.copy(enabled = false, snoozedUntilMillis = null)
+                    else -> a.copy(snoozedUntilMillis = null)
+                }
             }
         }
-        store.putAlarms(cleared)
         cleared.firstOrNull { it.id == id }?.let { AlarmScheduler.schedule(context, it) }
 
         ContextCompat.startForegroundService(
