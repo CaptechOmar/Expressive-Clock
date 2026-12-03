@@ -91,6 +91,7 @@ class AlarmService : Service() {
         // it used to leak the first MediaPlayer, which then kept ringing after Dismiss.
         quiet()
         ringing.value = true
+        currentAlarmId = id
         // The notification goes up synchronously, before anything is read, so the service is
         // never in the "promised a foreground notification, has not posted one" state that a quick
         // Dismiss would otherwise turn into a crash, and so the ring screen appears at once.
@@ -127,6 +128,7 @@ class AlarmService : Service() {
     private fun startTimerChime() {
         quiet()
         ringing.value = true
+        currentAlarmId = -1L
         foreground(timerNotification(this))
         ringJob = scope.launch {
             val settings = ClockStore(applicationContext).settingsNow()
@@ -236,6 +238,14 @@ class AlarmService : Service() {
 
         /** True from the moment a ring starts until the service is gone. The ring screen watches it. */
         val ringing = kotlinx.coroutines.flow.MutableStateFlow(false)
+
+        /**
+         * The alarm that is ringing, or -1 for a timer chime or nothing. Read only while [ringing] is
+         * true, so a stale value after a stop is harmless. A voice "snooze" needs it because the
+         * request does not say which alarm.
+         */
+        @Volatile
+        var currentAlarmId: Long = -1L
 
         fun stop(context: Context) {
             context.stopService(Intent(context, AlarmService::class.java))

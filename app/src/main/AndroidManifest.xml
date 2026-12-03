@@ -62,6 +62,44 @@
         </activity>
 
         <!--
+          Where the standard alarm and timer intents land, which is how Gemini, Google Assistant
+          and Bixby set alarms and timers in whichever clock app is installed. Translucent and
+          excluded from recents because it only writes to the store and finishes. SHOW_ALARMS stays
+          on MainActivity above. See IntentHandlerActivity.
+        -->
+        <activity
+            android:name=".alarm.IntentHandlerActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SET_ALARM" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SET_TIMER" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SHOW_TIMERS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.DISMISS_ALARM" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SNOOZE_ALARM" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.DISMISS_TIMER" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!--
           The ringing screen. Its own task, excluded from recents: it is a modal interruption, not
           a place you navigate back to, and finding a dead alarm screen in the switcher an hour
           later is confusing. showOnLockScreen + turnScreenOn are set in code as well, because the
