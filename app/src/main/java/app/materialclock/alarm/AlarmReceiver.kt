@@ -37,7 +37,7 @@ class AlarmReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.Default).launch {
             try {
                 when (intent.action) {
-                    ACTION_FIRE -> fire(app, intent.getLongExtra(EXTRA_ID, -1L))
+                    ACTION_FIRE -> fire(app, intent.getLongExtra(EXTRA_ID, -1L), intent.getLongExtra(EXTRA_AT, 0L))
                     ACTION_TIMER_EXPIRED -> timerExpired(app)
                     else -> reschedule(app)
                 }
@@ -47,7 +47,12 @@ class AlarmReceiver : BroadcastReceiver() {
         }
     }
 
-    private suspend fun fire(context: Context, id: Long) {
+    private suspend fun fire(context: Context, id: Long, dueAt: Long) {
+        // The same occurrence delivered twice (it has happened with early deliveries and with a
+        // reschedule racing a fire) is one ring, not two.
+        if (dueAt != 0L && lastFired[id] == dueAt) return
+        if (dueAt != 0L) lastFired[id] = dueAt
+
         val store = ClockStore(context)
         val alarm = store.alarmsNow().firstOrNull { it.id == id } ?: return
         // A stale PendingIntent for an alarm that has since been switched off must not ring.
@@ -69,7 +74,8 @@ class AlarmReceiver : BroadcastReceiver() {
                 }
             }
         }
-        cleared.firstOrNull { it.id == id }?.let { AlarmScheduler.schedule(context, it) }
+        // From the moment it was due, not from now: see AlarmScheduler.schedule.
+        cleared.firstOrNull { it.id == id }?.let { AlarmScheduler.schedule(context, it, notBefore = dueAt + 1_000L) }
 
         ContextCompat.startForegroundService(
             context,
@@ -107,5 +113,9 @@ class AlarmReceiver : BroadcastReceiver() {
         const val ACTION_FIRE = "app.materialclock.FIRE"
         const val ACTION_TIMER_EXPIRED = "app.materialclock.TIMER_EXPIRED"
         const val EXTRA_ID = "id"
+        const val EXTRA_AT = "at"
+
+        /** Alarm id to the due time of the occurrence that last rang, for de-duplicating deliveries. */
+        private val lastFired = java.util.concurrent.ConcurrentHashMap<Long, Long>()
     }
 }

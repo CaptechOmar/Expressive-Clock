@@ -85,7 +85,18 @@ class AlarmService : Service() {
         return START_NOT_STICKY
     }
 
+    private var ringingId = -1L
+    private var current: android.app.Notification? = null
+
     private fun startRinging(id: Long) {
+        // Already ringing this very alarm: a duplicate delivery. Restarting would only cut the
+        // sound off and start it again.
+        if (ringing.value && ringingId == id) {
+            // startForegroundService still has to be answered with startForeground.
+            current?.let(::foreground)
+            return
+        }
+        ringingId = id
         // A second alarm (or a snooze coming due) while one is already ringing replaces it. The
         // old audio must be released first: this service has one `player` field, and overwriting
         // it used to leak the first MediaPlayer, which then kept ringing after Dismiss.
@@ -144,6 +155,7 @@ class AlarmService : Service() {
     }
 
     private fun foreground(n: android.app.Notification) {
+        current = n
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(Notifications.ID_RINGING, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         } else {

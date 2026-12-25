@@ -42,15 +42,34 @@ object AlarmScheduler {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) am.canScheduleExactAlarms() else true
     }
 
-    fun schedule(context: Context, alarm: Alarm, zone: ZoneId = ZoneId.systemDefault()) {
+    /**
+     * @param notBefore epoch millis the next occurrence must come after. The receiver passes the
+     * instant the alarm it just handled was *due*, not the instant it happened to run. AlarmManager
+     * can deliver a second or more ahead of the wall clock, for instance right after the phone
+     * corrected its clock from the network, and then "the next occurrence after now" is the same
+     * minute that is ringing: the alarm re-arms itself for a few seconds later and rings twice,
+     * which only shows if you dismiss it in between.
+     */
+    fun schedule(
+        context: Context,
+        alarm: Alarm,
+        zone: ZoneId = ZoneId.systemDefault(),
+        notBefore: Long = 0L,
+    ) {
         val am = context.getSystemService<AlarmManager>() ?: return
-        val next = alarm.nextFire(ZonedDateTime.now(zone))
+        val now = ZonedDateTime.now(zone)
+        val from = if (notBefore > now.toInstant().toEpochMilli()) {
+            java.time.Instant.ofEpochMilli(notBefore).atZone(zone)
+        } else {
+            now
+        }
+        val next = alarm.nextFire(from)
         if (next == null) {
             cancel(context, alarm.id)
             return
         }
         val at = next.toInstant().toEpochMilli()
-        val fire = firePendingIntent(context, alarm.id)
+        val fire = firePendingIntent(context, alarm.id, at)
         if (canScheduleExact(context)) {
             // The second intent is what the *system* opens when the user taps the status-bar alarm
             // chip. That is the app, not the ringer; passing the ringer here would let a tap
@@ -71,13 +90,15 @@ object AlarmScheduler {
         am.cancel(firePendingIntent(context, id))
     }
 
-    private fun firePendingIntent(context: Context, id: Long): PendingIntent =
+    private fun firePendingIntent(context: Context, id: Long, at: Long = 0L): PendingIntent =
         PendingIntent.getBroadcast(
             context,
             id.toInt(),
             Intent(context, AlarmReceiver::class.java)
                 .setAction(AlarmReceiver.ACTION_FIRE)
-                .putExtra(AlarmReceiver.EXTRA_ID, id),
+                .putExtra(AlarmReceiver.EXTRA_ID, id)
+                // Extras do not take part in PendingIntent matching, so cancel() still finds this.
+                .putExtra(AlarmReceiver.EXTRA_AT, at),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
